@@ -1,0 +1,418 @@
+function doPost(e) {
+  try {
+    const data = JSON.parse(e.postData.contents);
+
+    const SPREADSHEET_ID = ('SPREADSHEET_ID');
+    const TEMPLATE_ID = ('TEMPLATE ID');
+    const SHEET_NAME = ('SHEET NAME');
+    const FOLDER_ID = ('FOLDER ID');
+
+    const sheet = SpreadsheetApp
+      .openById(SPREADSHEET_ID)
+      .getSheetByName(SHEET_NAME);
+    const folder = DriveApp.getFolderById(FOLDER_ID);
+
+    const now = new Date();
+    const tanggalIndo = Utilities.formatDate(now, Session.getScriptTimeZone(), "dd MMMM yyyy");
+    const keyTanggal = Utilities.formatDate(now, Session.getScriptTimeZone(), "yyyyMMdd");
+
+    const hariList = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+    const hariIndo = hariList[now.getDay()];
+
+    const namaDoc = "Laporan Harian - " + tanggalIndo;
+    const no = sheet.getLastRow() + 1;
+
+    // =====================
+    // UPLOAD GAMBAR
+    // =====================
+    let imageUrl = "";
+
+    if (data.imageBase64 && data.imageBase64.length > 0 && data.imageType && data.imageName) {
+      try {
+        const decodedImage = Utilities.base64Decode(data.imageBase64);
+        const blob = Utilities.newBlob(decodedImage, data.imageType, data.imageName);
+        const file = folder.createFile(blob)
+          .setName("IMG_" + keyTanggal + "_" + data.judul);
+        imageUrl = file.getUrl();
+        saveImageIdForDeletion(file.getId());
+      } catch (imgErr) {
+        Logger.log("Gagal upload gambar: " + imgErr.toString());
+      }
+    }
+
+    // =====================
+    // SIMPAN KE SHEET
+    // =====================
+    const linkEksternalFormatted = (data.linkEksternalArr || [])
+      .map((link, i) => (i + 1) + ". " + link)
+      .join("\n");
+
+    sheet.appendRow([
+      no,
+      now,
+      data.judul,
+      data.linkIG,
+      data.linkFB,
+      data.linkX,
+      data.linkTT,
+      data.linkYT,
+      linkEksternalFormatted,
+      imageUrl
+    ]);
+
+    const lastRow = sheet.getLastRow();
+    sheet.getRange(lastRow, 9).setWrap(true);
+
+    // =====================
+    // BUAT / AMBIL DOC HARI INI
+    // =====================
+    let fileDoc;
+    const files = folder.getFilesByName(namaDoc);
+
+    if (files.hasNext()) {
+      fileDoc = files.next();
+    } else {
+      const copy = DriveApp.getFileById(TEMPLATE_ID).makeCopy(namaDoc, folder);
+      fileDoc = copy;
+    }
+
+    const doc = DocumentApp.openById(fileDoc.getId());
+    const body = doc.getBody();
+
+    // =====================
+    // GANTI TANGGAL & HARI
+    // =====================
+    body.replaceText("{{TANGGAL}}", tanggalIndo);
+    body.replaceText("{{HARI}}", hariIndo);
+
+    // =====================
+    // TAMBAH ISI LAPORAN
+    // =====================
+    const found = body.findText("{{ISI_LAPORAN}}");
+
+    if (found) {
+      const el = found.getElement();
+      const parent = el.getParent();
+      const index = body.getChildIndex(parent);
+
+      parent.removeFromParent();
+
+      let insertIndex = index;
+
+      const item = body.insertListItem(insertIndex, data.judul || "Tanpa Judul");
+      item.setGlyphType(DocumentApp.GlyphType.NUMBER);
+      item.setBold(true);
+      item.setForegroundColor("#000000");
+      insertIndex++;
+
+      const spasiJudul = body.insertParagraph(insertIndex, " ");
+      spasiJudul.setForegroundColor("#000000");
+      insertIndex++;
+
+      function addLabelLink(label, url) {
+        const pLabel = body.insertParagraph(insertIndex, label);
+        pLabel.setBold(true);
+        pLabel.setIndentStart(36);
+        pLabel.setForegroundColor("#000000");
+        insertIndex++;
+
+        const pLink = body.insertParagraph(insertIndex, url);
+        pLink.setBold(false);
+        pLink.setIndentStart(36);
+        pLink.setForegroundColor("#000000");
+        pLink.editAsText()
+          .setForegroundColor(0, url.length - 1, "#1155CC")
+          .setUnderline(0, url.length - 1, true);
+        insertIndex++;
+
+        const spasi = body.insertParagraph(insertIndex, " ");
+        spasi.setForegroundColor("#000000");
+        insertIndex++;
+      }
+
+      if (data.linkFB) addLabelLink("Facebook", data.linkFB);
+      if (data.linkIG) addLabelLink("Instagram", data.linkIG);
+      if (data.linkX)  addLabelLink("X / Twitter", data.linkX);
+      if (data.linkTT) addLabelLink("TikTok", data.linkTT);
+      if (data.linkYT) addLabelLink("YouTube", data.linkYT);
+
+      if (data.linkEksternalArr && data.linkEksternalArr.length > 0) {
+        const pMedia = body.insertParagraph(insertIndex, "Media Eksternal");
+        pMedia.setBold(true);
+        pMedia.setIndentStart(36);
+        pMedia.setForegroundColor("#000000");
+        insertIndex++;
+
+        data.linkEksternalArr.forEach(link => {
+          const pLink = body.insertListItem(insertIndex, link);
+          pLink.setGlyphType(DocumentApp.GlyphType.BULLET);
+          pLink.setBold(false);
+          pLink.setIndentStart(36);
+          pLink.setForegroundColor("#000000");
+          pLink.editAsText()
+            .setForegroundColor(0, link.length - 1, "#1155CC")
+            .setUnderline(0, link.length - 1, true);
+          insertIndex++;
+        });
+
+        const spasiMedia = body.insertParagraph(insertIndex, " ");
+        spasiMedia.setForegroundColor("#000000");
+        insertIndex++;
+      }
+
+      const nextPlaceholder = body.insertListItem(insertIndex, "{{ISI_LAPORAN}}");
+      nextPlaceholder.setGlyphType(DocumentApp.GlyphType.NUMBER);
+      const attrs = item.getAttributes();
+      nextPlaceholder.setAttributes(attrs);
+      nextPlaceholder.editAsText()
+        .setForegroundColor(0, "{{ISI_LAPORAN}}".length - 1, "#ffffff");
+      nextPlaceholder.setBold(false);
+    }
+
+    // =====================
+    // AMBIL SEMUA GAMBAR HARI INI
+    // =====================
+    const images = getImagesToday(folder, keyTanggal);
+
+    // =====================
+    // HAPUS & PERBARUI GAMBAR DI HALAMAN DOKUMENTASI
+    // =====================
+    let dokumentasiIndex = -1;
+    for (let i = 0; i < body.getNumChildren(); i++) {
+      const el = body.getChild(i);
+      if (el.getType() === DocumentApp.ElementType.PARAGRAPH) {
+        const teks = el.asParagraph().getText();
+        if (teks.includes("DOKUMENTASI")) {
+          dokumentasiIndex = i;
+          break;
+        }
+      }
+    }
+
+    if (dokumentasiIndex !== -1) {
+      for (let i = body.getNumChildren() - 1; i > dokumentasiIndex; i--) {
+        try { body.removeChild(body.getChild(i)); } catch (e) {}
+      }
+      appendImagesLayout(body, images);
+    }
+
+    // =====================
+    // SIMPAN DOKUMEN
+    // =====================
+    doc.saveAndClose();
+
+    // =====================
+    // LINK DOWNLOAD .DOCX
+    // =====================
+    const docId = fileDoc.getId();
+    const downloadUrl = "https://docs.google.com/document/d/" + docId + "/export?format=docx";
+
+    return ContentService.createTextOutput(JSON.stringify({
+      status: "success",
+      docxUrl: downloadUrl,
+      docId: docId
+    })).setMimeType(ContentService.MimeType.JSON);
+
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({
+      status: "error",
+      message: err.toString()
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function saveImageIdForDeletion(fileId) {
+  const props = PropertiesService.getScriptProperties();
+  const existing = props.getProperty("pendingDeleteIds");
+  const idList = existing ? JSON.parse(existing) : [];
+  idList.push(fileId);
+  props.setProperty("pendingDeleteIds", JSON.stringify(idList));
+}
+
+function deletePendingImages() {
+  const props = PropertiesService.getScriptProperties();
+  const existing = props.getProperty("pendingDeleteIds");
+  if (!existing) return;
+
+  const idList = JSON.parse(existing);
+  idList.forEach(fileId => {
+    try {
+      DriveApp.getFileById(fileId).setTrashed(true);
+    } catch (e) {
+      Logger.log("Gagal hapus: " + fileId);
+    }
+  });
+
+  props.deleteProperty("pendingDeleteIds");
+}
+
+function setupDailyDeleteTrigger() {
+  ScriptApp.getProjectTriggers().forEach(t => {
+    if (t.getHandlerFunction() === "deletePendingImages") {
+      ScriptApp.deleteTrigger(t);
+    }
+  });
+
+  ScriptApp.newTrigger("deletePendingImages")
+    .timeBased()
+    .everyDays(1)
+    .atHour(1)
+    .create();
+
+  Logger.log("✅ Trigger harian berhasil dibuat.");
+}
+
+function getImagesToday(folder, keyTanggal) {
+  const files = folder.getFiles();
+  const images = [];
+  while (files.hasNext()) {
+    const file = files.next();
+    if (file.getName().includes("IMG_" + keyTanggal)) {
+      images.push(file.getBlob());
+    }
+  }
+  return images;
+}
+
+function appendImagesLayout(body, images) {
+  const total = images.length;
+  if (total === 0) return;
+
+  // Ukuran maksimal dalam points (1 cm = 28.35 points)
+  const MAX_LEBAR_1 = 400;  // untuk 1 gambar
+  const MAX_LEBAR_2 = 220;  // untuk 2 gambar berdampingan
+  const MAX_TINGGI = 300;   // tinggi maksimal agar tidak terlalu tinggi
+
+  function hitungUkuran(blob, maxLebar) {
+    try {
+      const img = blob.getAs("image/png");
+      // Ambil dimensi dari blob menggunakan ImagesApp
+      // Karena Apps Script tidak bisa baca dimensi langsung,
+      // kita set berdasarkan rasio dengan ukuran file
+      return { lebar: maxLebar, tinggi: null };
+    } catch(e) {
+      return { lebar: maxLebar, tinggi: null };
+    }
+  }
+
+  function insertImage(container, blob, maxLebar) {
+    const imgEl = container.appendImage(blob);
+
+    const lebarAsli = imgEl.getWidth();
+    const tinggiAsli = imgEl.getHeight();
+    const rasio = tinggiAsli / lebarAsli;
+
+    let lebarBaru = maxLebar;
+    let tinggiBaru = lebarBaru * rasio;
+
+    // Kalau tinggi melebihi batas, sesuaikan dari tinggi
+    if (tinggiBaru > MAX_TINGGI) {
+      tinggiBaru = MAX_TINGGI;
+      lebarBaru = tinggiBaru / rasio;
+    }
+
+    imgEl.setWidth(lebarBaru).setHeight(tinggiBaru);
+    return imgEl;
+  }
+
+  if (total === 1) {
+    body.appendParagraph(" ");
+    const imgEl = insertImage(body, images[0], MAX_LEBAR_1);
+    imgEl.getParent().setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+
+  } else {
+    for (let i = 0; i < total; i += 2) {
+      const img1 = images[i];
+      const img2 = images[i + 1] || null;
+
+      if (img2) {
+        const table = body.appendTable([["", ""]]);
+        table.setBorderWidth(0);
+
+        const cell1 = table.getRow(0).getCell(0);
+        const cell2 = table.getRow(0).getCell(1);
+
+        cell1.setPaddingTop(4); cell1.setPaddingBottom(4);
+        cell1.setPaddingLeft(2); cell1.setPaddingRight(2);
+        cell2.setPaddingTop(4); cell2.setPaddingBottom(4);
+        cell2.setPaddingLeft(2); cell2.setPaddingRight(2);
+
+        const imgEl1 = insertImage(cell1, img1, MAX_LEBAR_2);
+        const imgEl2 = insertImage(cell2, img2, MAX_LEBAR_2);
+
+        // Hapus paragraf kosong bawaan
+        if (cell1.getNumChildren() > 1) cell1.removeChild(cell1.getChild(0));
+        if (cell2.getNumChildren() > 1) cell2.removeChild(cell2.getChild(0));
+
+        cell1.getChild(0).asParagraph().setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+        cell2.getChild(0).asParagraph().setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+
+      } else {
+        body.appendParagraph(" ");
+        const imgEl = insertImage(body, img1, MAX_LEBAR_1);
+        imgEl.getParent().setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+      }
+
+      body.appendParagraph(" ");
+    }
+  }
+}
+
+function doGet(e) {
+  const SPREADSHEET_ID = ('SPREADSHEET ID');
+  const SHEET_NAME = ('SHEET NAME');
+  const FOLDER_ID = ('FOLDER ID');
+
+  const now = new Date();
+  const tz = Session.getScriptTimeZone();
+  const hariIni = Utilities.formatDate(now, tz, "yyyyMMdd");
+  const tanggalIndo = Utilities.formatDate(now, tz, "dd MMMM yyyy");
+  const namaDoc = "Laporan Harian - " + tanggalIndo;
+
+  if (e.parameter.today === "1") {
+    const sheet = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME);
+    const rows = sheet.getDataRange().getValues();
+    const reports = [];
+
+    // ✅ Mulai i=0 karena tidak ada baris header
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+
+      if (!row[1] || row[1] === "" || !row[2] || row[2] === "") continue;
+
+      let timestamp;
+      try {
+        timestamp = new Date(row[1]);
+        if (isNaN(timestamp.getTime())) continue;
+      } catch(err) {
+        continue;
+      }
+
+      const rowDate = Utilities.formatDate(timestamp, tz, "yyyyMMdd");
+      if (rowDate !== hariIni) continue;
+
+      reports.push({
+        no: row[0],
+        judul: row[2],
+        timestamp: timestamp.toISOString()
+      });
+    }
+
+    const folder = DriveApp.getFolderById(FOLDER_ID);
+    const files = folder.getFilesByName(namaDoc);
+    let docxUrl = "";
+    if (files.hasNext()) {
+      const fileId = files.next().getId();
+      docxUrl = "https://docs.google.com/document/d/" + fileId + "/export?format=docx";
+    }
+
+    return ContentService.createTextOutput(JSON.stringify({
+      reports,
+      docxUrl
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  return ContentService.createTextOutput(JSON.stringify({
+    status: "ok"
+  })).setMimeType(ContentService.MimeType.JSON);
+}
