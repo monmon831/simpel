@@ -72,6 +72,11 @@ Seluruh konfigurasi tersebut telah diganti menggunakan placeholder.
 
 ---
 
+## Tampilan SIstem
+<img width="403" height="773" alt="image" src="https://github.com/user-attachments/assets/6d1846ea-bb13-4763-a9a5-696e5b99eff5" />
+
+---
+
 ## Lisensi
 
 Lihat [LICENSE](LICENSE).
